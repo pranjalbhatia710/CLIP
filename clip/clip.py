@@ -1,6 +1,7 @@
 import hashlib
 import os
-import urllib
+import tempfile
+import urllib.request
 import warnings
 from packaging import version
 from typing import Union, List
@@ -51,23 +52,28 @@ def _download(url: str, root: str):
         raise RuntimeError(f"{download_target} exists and is not a regular file")
 
     if os.path.isfile(download_target):
-        if hashlib.sha256(open(download_target, "rb").read()).hexdigest() == expected_sha256:
+        digest = hashlib.sha256()
+        with open(download_target, "rb") as cached:
+            for chunk in iter(lambda: cached.read(1024 * 1024), b""):
+                digest.update(chunk)
+        if digest.hexdigest() == expected_sha256:
             return download_target
-        else:
-            warnings.warn(f"{download_target} exists, but the SHA256 checksum does not match; re-downloading the file")
+        warnings.warn(f"{download_target} exists, but the SHA256 checksum does not match; re-downloading the file")
 
-    with urllib.request.urlopen(url) as source, open(download_target, "wb") as output:
-        with tqdm(total=int(source.info().get("Content-Length")), ncols=80, unit='iB', unit_scale=True, unit_divisor=1024) as loop:
-            while True:
-                buffer = source.read(8192)
-                if not buffer:
-                    break
+    # Keep the download on the same filesystem so only a verified file becomes visible.
+    with tempfile.TemporaryDirectory(dir=root) as staging_dir:
+        staging_path = os.path.join(staging_dir, filename)
+        digest = hashlib.sha256()
+        with urllib.request.urlopen(url) as source, open(staging_path, "wb") as output:
+            with tqdm(total=int(source.info().get("Content-Length")), ncols=80, unit='iB', unit_scale=True, unit_divisor=1024) as loop:
+                for chunk in iter(lambda: source.read(8192), b""):
+                    output.write(chunk)
+                    digest.update(chunk)
+                    loop.update(len(chunk))
 
-                output.write(buffer)
-                loop.update(len(buffer))
-
-    if hashlib.sha256(open(download_target, "rb").read()).hexdigest() != expected_sha256:
-        raise RuntimeError("Model has been downloaded but the SHA256 checksum does not not match")
+        if digest.hexdigest() != expected_sha256:
+            raise RuntimeError("Model has been downloaded but the SHA256 checksum does not match")
+        os.replace(staging_path, download_target)
 
     return download_target
 
