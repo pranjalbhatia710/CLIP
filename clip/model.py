@@ -396,7 +396,7 @@ def convert_weights(model: nn.Module):
     model.apply(_convert_weights_to_fp16)
 
 
-def build_model(state_dict: dict):
+def build_model(state_dict: dict, *, use_fp16: bool = True):
     vit = "visual.proj" in state_dict
 
     if vit:
@@ -431,6 +431,10 @@ def build_model(state_dict: dict):
         if key in state_dict:
             del state_dict[key]
 
-    convert_weights(model)
+    # load_state_dict copies into the destination dtype, so choose it before loading.
+    if use_fp16:
+        convert_weights(model)
+    else:
+        model.float()
     model.load_state_dict(state_dict)
     return model.eval()
